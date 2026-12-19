@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Київ 2027: Інфраструктурна трансформація міста та агломерації</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
+    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0f172a; }
+    #map { height: 100%; width: 100%; z-index: 1; }
+    .custom-scroll::-webkit-scrollbar { width: 5px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+    .leaflet-popup-content-wrapper { background: #0f172a; color: #f8fafc; border-radius: 12px; border: 1px solid #334155; }
+    .leaflet-popup-tip { background: #0f172a; }
+    .svg-pin {
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 9999px; box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+      border: 2px solid #ffffff; transition: transform 0.15s ease;
+    }
+    .svg-pin:hover { transform: scale(1.2); }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 flex flex-col md:flex-row h-screen w-screen overflow-hidden">
+
+  <!-- Бічна панель (Sidebar) -->
+  <aside id="sidebar" class="w-full md:w-[360px] lg:w-[390px] bg-slate-900/95 backdrop-blur border-b md:border-b-0 md:border-r border-slate-800 flex flex-col h-[42vh] md:h-full z-20 shadow-2xl">
+    <!-- Заголовок -->
+    <div class="p-4 border-b border-slate-800 flex items-center justify-between gap-3">
+      <div>
+        <div class="text-[10px] font-bold uppercase tracking-widest text-sky-400">Дизайн-код Києва • 2027</div>
+        <h1 class="text-base md:text-lg font-extrabold leading-tight text-white">Київ 2027: Трансформація</h1>
+      </div>
+      <button id="themeToggle" title="Змінити тему карти" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 transition">
+        ☀️ / 🌙
+      </button>
+    </div>
+
+    <!-- Динамічний дашборд бюджету -->
+    <div class="p-4 bg-gradient-to-br from-slate-800/90 to-slate-900 border-b border-slate-800">
+      <div class="flex items-baseline justify-between">
+        <span class="text-xs text-slate-400 font-medium">Обраний бюджет (2027)</span>
+        <span id="activeCount" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300">0 об'єктів</span>
+      </div>
+      <div class="mt-1 flex items-baseline gap-2">
+        <span id="budgetUah" class="text-2xl font-extrabold text-white tracking-tight">0,0</span>
+        <span class="text-xs font-semibold text-slate-400">млрд грн</span>
+        <span id="budgetUsd" class="ml-auto text-sm font-bold text-emerald-400">$0,00 млрд</span>
+      </div>
+      <div class="mt-2 h-1.5 w-full bg-slate-950 rounded-full overflow-hidden">
+        <div id="budgetBar" class="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-300" style="width: 100%"></div>
+      </div>
+      <div class="mt-1 text-[10px] text-slate-500 flex justify-between">
+        <span>Повна програма: 305,47 млрд грн ($7,27 млрд)</span>
+        <span>1$ = 42 грн</span>
+      </div>
+    </div>
+
+    <!-- Пошук та фільтр черговості -->
+    <div class="p-3 border-b border-slate-800 space-y-2.5">
+      <input id="searchInput" type="text" placeholder="Пошук: назва, шифр КМДА-..., станція..."
+        class="w-full px-3 py-2 text-xs bg-slate-950 border border-slate-700 rounded-lg text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500" />
+      <div class="grid grid-cols-3 gap-1.5 text-[11px] font-semibold">
+        <button data-phase="all" class="phase-btn py-1.5 rounded-lg bg-sky-600 text-white transition">Усі об'єкти</button>
+        <button data-phase="1" class="phase-btn py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition">Черга 1 (2027)</button>
+        <button data-phase="2" class="phase-btn py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition">Черга 2 (2027–30)</button>
+      </div>
+    </div>
+
+    <!-- Перемикачі шарів -->
+    <div id="layerControls" class="flex-1 overflow-y-auto custom-scroll p-3 space-y-1.5"></div>
+  </aside>
+
+  <!-- Контейнер карти -->
+  <main class="relative flex-1 h-[58vh] md:h-full">
+    <div id="map"></div>
+
+    <!-- Детальна картка об'єкта (Drawer) -->
+    <div id="drawer" class="hidden absolute top-3 right-3 bottom-3 w-[calc(100%-24px)] sm:w-[370px] bg-slate-900/95 backdrop-blur-md border border-slate-700 rounded-2xl shadow-2xl z-[1000] flex flex-col overflow-hidden">
+      <div class="p-4 border-b border-slate-800 flex items-start justify-between gap-2">
+        <div>
+          <span id="dCode" class="inline-block text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 mb-1">КМДА</span>
+          <h2 id="dTitle" class="text-sm font-bold text-white leading-snug">Назва об'єкта</h2>
+        </div>
+        <button id="closeDrawer" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold">✕</button>
+      </div>
+      <div id="dBody" class="p-4 overflow-y-auto custom-scroll space-y-3 text-xs flex-1"></div>
+    </div>
+
+    <!-- Повідомлення про копіювання -->
+    <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[2000] px-4 py-2 rounded-full bg-emerald-600 text-white text-xs font-semibold shadow-xl">
+      Промпт скопійовано в буфер обміну!
+    </div>
+  </main>
+
+  <script>
+    // --- Конфігурація шарів та дизайн-коду ---
+    const CATEGORIES = {
+      rail:        { label: "Київські Діаметри (K1, D2)", color: "#0284c7", icon: "train" },
+      hub:         { label: "Хаби та нові зупинки КУР",   color: "#0ea5e9", icon: "hub" },
+      metro:       { label: "52 станції метро (благоустрій)", color: "#22c55e", icon: "metro" },
+      metro_new:   { label: "Нові станції метро (Виноградар)", color: "#16a34a", icon: "metro" },
+      tram:        { label: "Нова трамвайна лінія (3,6 км)", color: "#e11d48", icon: "tram" },
+      brt:         { label: "Коридори BRT (4 маршрути, 62 км)", color: "#f59e0b", icon: "bus" },
+      embankment:  { label: "Єдина набережна (8,2 км)",   color: "#14b8a6", icon: "wave" },
+      mega:        { label: "Мегапроєкти (Тунель / ВКАД)", color: "#9333ea", icon: "mega" },
+      energy:      { label: "Когенерація (30 майданчиків)", color: "#eab308", icon: "bolt" },
+      bess:        { label: "Tesla Megapack (12 BESS)",   color: "#84cc16", icon: "battery" },
+      sarcophagus: { label: "Бетонні саркофаги (20 шт.)", color: "#64748b", icon: "shield" },
+      parking:     { label: "Перехоплюючі паркінги (18)", color: "#6366f1", icon: "parking" },
+      shelter:     { label: "Модульні укриття (мережа)",  color: "#f97316", icon: "shelter" },
+      light_bridge:{ label: "Світлові мости (7 через Дніпро)", color: "#38bdf8", icon: "light" },
+      medical:     { label: "Центр протезування (Пуща-Водиця)", color: "#ec4899", icon: "med" },
+      museum:      { label: "Музей Перемоги (ВДНГ)",      color: "#a855f7", icon: "museum" },
+    };
+
+    const TOTAL_PROGRAM_UAH = 305466.0; // млн грн
+
+    function svgIcon(color, labelChar) {
+      return L.divIcon({
+        className: "",
+        html: `<div class="svg-pin" style="width:22px;height:22px;background:${color};color:#fff;font-size:10px;font-weight:800;">${labelChar}</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11],
+      });
+    }
+
+    function getMarkerIcon(cat) {
+      const c = CATEGORIES[cat] ? CATEGORIES[cat].color : "#38bdf8";
+      const mapChar = {
+        metro: "M", metro_new: "M+", hub: "H", energy: "⚡", bess: "B",
+        sarcophagus: "S", parking: "P", shelter: "У", light_bridge: "✦",
+        medical: "+", museum: "★"
+      };
+      return svgIcon(c, mapChar[cat] || "•");
+    }
+
+    // --- Ініціалізація карти Leaflet ---
+    const map = L.map("map", { zoomControl: false }).setView([50.4501, 30.5234], 12);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    const darkTile = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+      attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19
+    }).addTo(map);
+    const lightTile = L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+      attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19
+    });
+    let isDark = true;
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      if (isDark) { map.removeLayer(darkTile); lightTile.addTo(map); }
+      else { map.removeLayer(lightTile); darkTile.addTo(map); }
+      isDark = !isDark;
+    });
+
+    // --- Стан ---
+    let allRoutes = [];
+    let allPoints = [];
+    let activeCategories = new Set(Object.keys(CATEGORIES));
+    let activePhase = "all";
+    let searchQuery = "";
+    const layerGroup = L.layerGroup().addTo(map);
+
+    // --- Завантаження GeoJSON з GitHub Pages або вбудованого фолбеку ---
+    const FALLBACK_ROUTES = {
+      type: "FeatureCollection",
+      features: [
+        { type: "Feature", properties: { id:"k1", name:"Кільцева електричка К1 (50,8 км)", category:"rail", code:"КМДА-КУР-02/БМР", priority:"Черга 1 (2027)", scope:"Модернізація 15 станцій за стандартом «сухі ноги».", cost_uah:5670, cost_usd:135, justification:"~$9 млн на 1 платформу.", color:"#0284c7" }, geometry:{ type:"LineString", coordinates:[[30.6458,50.431],[30.5944,50.4519],[30.5861,50.4839],[30.506,50.4864],[30.4316,50.4765],[30.391,50.4578],[30.4352,50.448],[30.4889,50.4408],[30.515,50.415],[30.5608,50.4021],[30.6458,50.431]] }},
+        { type: "Feature", properties: { id:"d2", name:"Діаметр D2 (Васильків — Київ — Бровари)", category:"rail", code:"КМДА-КУР-05/БМР", priority:"Черга 1 (2027)", scope:"Модернізація СЦБ, контактної мережі, 11 платформ.", cost_uah:10500, cost_usd:250, justification:"Стандарти S-Bahn.", color:"#0369a1" }, geometry:{ type:"LineString", coordinates:[[30.3208,50.2205],[30.3652,50.3886],[30.4889,50.4408],[30.5608,50.4021],[30.6458,50.431],[30.8165,50.518]] }},
+        { type: "Feature", properties: { id:"tram", name:"Нова трамвайна лінія (3,6 км)", category:"tram", code:"КМДА-ТРМ-01/БМР", priority:"Черга 1 (2027)", scope:"Старовокзальна — Жилянська — Палац Спорту.", cost_uah:2268, cost_usd:54, justification:"~$15 млн/км.", color:"#e11d48" }, geometry:{ type:"LineString", coordinates:[[30.4896,50.4435],[30.4985,50.4398],[30.5112,50.4375],[30.5205,50.4384]] }},
+        { type: "Feature", properties: { id:"brt1", name:"BRT-1: Троєщина — Подільсько-Воскресенський міст — Центр", category:"brt", code:"КМДА-BRT-02/БМР", priority:"Черга 1 (2027)", scope:"18 км виділеної смуги з фізичним відокремленням.", cost_uah:1710, cost_usd:40.7, justification:"~$2,25 млн/км.", color:"#f59e0b" }, geometry:{ type:"LineString", coordinates:[[30.618,50.5315],[30.595,50.502],[30.562,50.476],[30.526,50.464],[30.528,50.4525]] }},
+        { type: "Feature", properties: { id:"emb_a", name:"Набережна Черга А: «Оаза та Затока» (3,2 км)", category:"embankment", code:"КМДА-НАБ-А/БМР", priority:"Черга 1 (2027)", scope:"Парк «Наталка» — затока Вовкувата — парк «Почайна».", cost_uah:2520, cost_usd:60, justification:"Еко-настили на палях + місток-хвиля.", color:"#14b8a6", prompt:"Photorealistic landscape architecture render of an ecological waterfront promenade along Vovkuvata Bay in Kyiv..." }, geometry:{ type:"LineString", coordinates:[[30.525,50.5015],[30.5315,50.495],[30.533,50.4885]] }},
+        { type: "Feature", properties: { id:"emb_c", name:"Набережна Черга В: «Гавань та Старий Поділ» (2,2 км)", category:"embankment", code:"КМДА-НАБ-В/БМР", priority:"Черга 1 (2027)", scope:"Консольний променад над водою, веломагістраль 4 м.", cost_uah:4200, cost_usd:100, justification:"Палі в русло Дніпра.", color:"#0f766e", prompt:"Detailed isometric architectural cross-section and perspective render of Naberezhno-Khreshchatytska Street in Kyiv..." }, geometry:{ type:"LineString", coordinates:[[30.5335,50.47],[30.527,50.4645],[30.5252,50.459]] }},
+        { type: "Feature", properties: { id:"tun", name:"Об'єкт А: Північний підводний тунель (Оболонь — Троєщина)", category:"mega", code:"КМДА-ТУН-01/ПІД", priority:"Черга 2 (2027–2030)", scope:"ТЕО, георозвідка та авансування 2 щитів ТПК Herrenknecht.", cost_uah:12600, cost_usd:300, justification:"2% ПВР + 40% ТПК.", color:"#9333ea", dashed:true }, geometry:{ type:"LineString", coordinates:[[30.5045,50.521],[30.548,50.5225],[30.588,50.5215]] }},
+        { type: "Feature", properties: { id:"vkad", name:"Об'єкт Б: Північне півкільце ВКАД + міст біля Вишгорода", category:"mega", code:"КМДА-ВКАД-01/БМР", priority:"Черга 2 (2027–2030)", scope:"Викуп 150 га землі, відсипка насипів, палі під міст.", cost_uah:21420, cost_usd:510, justification:"25% готовності ділянки 18 км.", color:"#7e22ce", dashed:true }, geometry:{ type:"LineString", coordinates:[[30.485,50.585],[30.528,50.582],[30.61,50.585],[30.785,50.545]] }},
+      ]
+    };
+
+    const FALLBACK_POINTS = {
+      type: "FeatureCollection",
+      features: [
+        { type:"Feature", properties:{ id:"m1", name:"ст. м. «Вокзальна» (M1)", category:"metro", code:"КМДА-БЛА-02/БМР", priority:"Черга 1 (2027)", scope:"Ліквідація МАФів та благоустрій 18 000 м².", cost_uah:151.2, cost_usd:3.6, space_type:"Головна привокзальна площа-хаб", elements:"Інтеграція з трамваєм та КУР, навіси «сухі ноги», зони таксі", area_m2:18000 }, geometry:{ type:"Point", coordinates:[30.4882,50.4416] }},
+        { type:"Feature", properties:{ id:"m2", name:"ст. м. «Палац Спорту» (M3)", category:"metro", code:"КМДА-БЛА-02/БМР", priority:"Черга 1 (2027)", scope:"Ліквідація МАФів та благоустрій 7 500 м².", cost_uah:63.0, cost_usd:1.5, space_type:"Центральний трамвайно-метровий хаб", elements:"Інтеграція з новим трамваєм, навіси", area_m2:7500 }, geometry:{ type:"Point", coordinates:[30.5205,50.4384] }},
+        { type:"Feature", properties:{ id:"mn1", name:"Нова ст. м. «Мостицька» (M3)", category:"metro_new", code:"КМДА-МЕТ-01/БМР", priority:"Черга 1 (2027)", scope:"100% готовність та відкриття руху.", cost_uah:6930, cost_usd:165 }, geometry:{ type:"Point", coordinates:[30.4275,50.493] }},
+        { type:"Feature", properties:{ id:"med", name:"Національний центр протезування та біоніки (Пуща-Водиця)", category:"medical", code:"КМДА-МЕД-01/БМР", priority:"Черга 2 (2027–2030)", scope:"1-ша черга: каркас головного корпусу (40% у 2027 р.).", cost_uah:3780, cost_usd:90, prompt:"Realistic architectural visualization of a contemporary 3-to-4-story European rehabilitation and prosthetics center nestled within a serene pine forest in Kyiv (Pushcha-Vodytsia)." }, geometry:{ type:"Point", coordinates:[30.348,50.541] }},
+        { type:"Feature", properties:{ id:"mus", name:"Музей технологій Перемоги (ВДНГ, Павільйон №1)", category:"museum", code:"КМДА-МУЗ-01/БМР", priority:"Черга 1 (2027)", scope:"Реставрація павільйону, БПЛА, морські дрони Magura V5.", cost_uah:1554, cost_usd:37, prompt:"Realistic interior architectural photography of a restored historic exhibition pavilion at VDNG in Kyiv adapted into a modern Museum of Victory Technologies." }, geometry:{ type:"Point", coordinates:[30.4785,50.3792] }},
+      ]
+    };
+
+    async function loadData() {
+      try {
+        const [rRes, pRes] = await Promise.all([
+          fetch("data/routes.geojson"),
+          fetch("data/points.geojson")
+        ]);
+        if (rRes.ok && pRes.ok) {
+          const r = await rRes.json();
+          const p = await pRes.json();
+          allRoutes = r.features || [];
+          allPoints = p.features || [];
+        } else {
+          throw new Error("Fallback");
+        }
+      } catch (e) {
+        allRoutes = FALLBACK_ROUTES.features;
+        allPoints = FALLBACK_POINTS.features;
+      }
+      renderLayerControls();
+      renderMap();
+    }
+
+    function matchesFilters(props) {
+      if (!activeCategories.has(props.category)) return false;
+      if (activePhase === "1" && !String(props.priority).includes("Черга 1")) return false;
+      if (activePhase === "2" && !String(props.priority).includes("Черга 2")) return false;
+      if (searchQuery) {
+        const hay = `${props.name} ${props.code} ${props.scope || ""} ${props.elements || ""}`.toLowerCase();
+        if (!hay.includes(searchQuery)) return false;
+      }
+      return true;
+    }
+
+    function renderLayerControls() {
+      const container = document.getElementById("layerControls");
+      container.innerHTML = "";
+      const all = [...allRoutes, ...allPoints];
+
+      Object.entries(CATEGORIES).forEach(([cat, meta]) => {
+        const items = all.filter(f => f.properties.category === cat);
+        if (!items.length) return;
+        const sumUah = items.reduce((s, f) => s + (Number(f.properties.cost_uah) || 0), 0);
+
+        const row = document.createElement("label");
+        row.className = "flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 cursor-pointer transition";
+        row.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            <input type="checkbox" data-cat="${cat}" ${activeCategories.has(cat) ? "checked" : ""} class="accent-sky-500 w-3.5 h-3.5 rounded" />
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${meta.color}"></span>
+            <span class="text-xs font-medium text-slate-200 truncate">${meta.label}</span>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-[11px] font-bold text-slate-100">${items.length}</div>
+            <div class="text-[9px] text-slate-400">${(sumUah/1000).toFixed(1)} млрд</div>
+          </div>
+        `;
+        row.querySelector("input").addEventListener("change", (e) => {
+          if (e.target.checked) activeCategories.add(cat);
+          else activeCategories.delete(cat);
+          renderMap();
+        });
+        container.appendChild(row);
+      });
+    }
+
+    function renderMap() {
+      layerGroup.clearLayers();
+      let sumUah = 0, sumUsd = 0, count = 0;
+
+      allRoutes.forEach(f => {
+        const p = f.properties;
+        if (!matchesFilters(p)) return;
+        sumUah += Number(p.cost_uah) || 0;
+        sumUsd += Number(p.cost_usd) || 0;
+        count++;
+        const latlngs = f.geometry.coordinates.map(c => [c[1], c[0]]);
+        const line = L.polyline(latlngs, {
+          color: p.color || "#38bdf8",
+          weight: p.category === "mega" ? 4.5 : 4,
+          opacity: 0.9,
+          dashArray: p.dashed ? "8, 8" : null
+        }).addTo(layerGroup);
+        line.on("click", () => openDrawer(p));
+        line.bindTooltip(p.name, { sticky: true });
+      });
+
+      allPoints.forEach(f => {
+        const p = f.properties;
+        if (!matchesFilters(p)) return;
+        sumUah += Number(p.cost_uah) || 0;
+        sumUsd += Number(p.cost_usd) || 0;
+        count++;
+        const [lon, lat] = f.geometry.coordinates;
+        const m = L.marker([lat, lon], { icon: getMarkerIcon(p.category) }).addTo(layerGroup);
+        m.on("click", () => openDrawer(p));
+        m.bindTooltip(p.name);
+      });
+
+      document.getElementById("budgetUah").textContent = (sumUah / 1000).toFixed(2).replace(".", ",");
+      document.getElementById("budgetUsd").textContent = `$${(sumUsd / 1000).toFixed(2).replace(".", ",")} млрд`;
+      document.getElementById("activeCount").textContent = `${count} об'єктів`;
+      const pct = Math.min(100, (sumUah / TOTAL_PROGRAM_UAH) * 100);
+      document.getElementById("budgetBar").style.width = `${pct}%`;
+    }
+
+    function openDrawer(p) {
+      document.getElementById("dCode").textContent = p.code || "КМДА";
+      document.getElementById("dTitle").textContent = p.name || "";
+      let html = `
+        <div class="flex flex-wrap gap-2">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-200 border border-slate-700">${p.priority || ""}</span>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 grid grid-cols-2 gap-2">
+          <div>
+            <div class="text-[10px] text-slate-400">Кошторис (грн)</div>
+            <div class="text-sm font-extrabold text-white">${Number(p.cost_uah || 0).toLocaleString("uk-UA")} млн</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-slate-400">Еквівалент ($)</div>
+            <div class="text-sm font-extrabold text-emerald-400">$${Number(p.cost_usd || 0).toLocaleString("uk-UA")} млн</div>
+          </div>
+        </div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Фізичний обсяг робіт (2027)</div>
+          <p class="text-slate-200 leading-relaxed">${p.scope || "—"}</p>
+        </div>
+      `;
+      if (p.justification) {
+        html += `<div><div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Обґрунтування (КНУ/ДСТУ)</div><p class="text-slate-300">${p.justification}</p></div>`;
+      }
+      if (p.space_type) {
+        html += `
+          <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-800/50 space-y-1">
+            <div class="text-[10px] uppercase tracking-wider text-emerald-400 font-bold">Благоустрій території (${Number(p.area_m2 || 0).toLocaleString("uk-UA")} м²)</div>
+            <div class="font-semibold text-white">${p.space_type}</div>
+            <div class="text-slate-300">${p.elements || ""}</div>
+          </div>
+        `;
+      }
+      if (p.prompt) {
+        const safePrompt = p.prompt.replace(/"/g, "&quot;");
+        html += `
+          <div class="p-3 rounded-xl bg-slate-950 border border-sky-900/60 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] uppercase tracking-wider text-sky-400 font-bold">Архітектурне ТЗ / Промпт</span>
+              <button onclick="copyPrompt('${safePrompt}')" class="px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-[10px] font-semibold text-white transition">Скопіювати</button>
+            </div>
+            <p class="text-[11px] text-slate-300 italic leading-relaxed">${p.prompt}</p>
+          </div>
+        `;
+      }
+      document.getElementById("dBody").innerHTML = html;
+      document.getElementById("drawer").classList.remove("hidden");
+    }
+
+    window.copyPrompt = function(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      const t = document.getElementById("toast");
+      t.classList.remove("hidden");
+      setTimeout(() => t.classList.add("hidden"), 2200);
+    };
+
+    document.getElementById("closeDrawer").addEventListener("click", () => {
+      document.getElementById("drawer").classList.add("hidden");
+    });
+
+    document.querySelectorAll(".phase-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".phase-btn").forEach(b => {
+          b.className = "phase-btn py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 transition";
+        });
+        btn.className = "phase-btn py-1.5 rounded-lg bg-sky-600 text-white transition";
+        activePhase = btn.dataset.phase;
+        renderMap();
+      });
+    });
+
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      searchQuery = e.target.value.trim().toLowerCase();
+      renderMap();
+    });
+
+    loadData();
+  </script>
+</body>
+</html>
